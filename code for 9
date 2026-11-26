@@ -1,0 +1,227 @@
+/*
+ * Programming and Problem Solving - Lab Assignment 9
+ * Problem: Store soil moisture, temperature, humidity, crop health and GPS
+ *          coordinates collected by an agricultural robot in a file, read
+ *          them back to find areas needing irrigation, and generate a
+ *          field-monitoring report.
+ * Objective: Study file handling in C (fopen, fclose, fprintf, fscanf).
+ * Compile : gcc lab9_field_monitor.c -o field_monitor
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define DATA_FILE   "field_data.txt"
+#define REPORT_FILE "field_report.txt"
+
+#define MOISTURE_LOW   30.0f   /* % : below this -> irrigation needed        */
+#define MOISTURE_WARN  40.0f   /* % : borderline, irrigate if it is hot       */
+#define TEMP_HIGH      35.0f   /* deg C                                       */
+#define HEALTH_POOR    50      /* crop health score (0-100) below this = poor */
+
+typedef struct {
+    int    id;
+    float  moisture;   /* soil moisture in %          */
+    float  temp;       /* temperature in deg C        */
+    float  humidity;   /* humidity in %               */
+    int    health;     /* crop health score 0-100     */
+    double lat;        /* GPS latitude                */
+    double lon;        /* GPS longitude               */
+} Reading;
+
+/* Decide whether a reading's location needs irrigation */
+int needsIrrigation(Reading r)
+{
+    return r.moisture < MOISTURE_LOW ||
+           (r.temp > TEMP_HIGH && r.moisture < MOISTURE_WARN);
+}
+
+/* Append one reading to the file */
+void addReading(void)
+{
+    Reading r;
+    FILE *fp = fopen(DATA_FILE, "a");
+
+    if (fp == NULL) {
+        printf("Error: cannot open %s\n", DATA_FILE);
+        return;
+    }
+
+    printf("Reading ID            : ");  scanf("%d",  &r.id);
+    printf("Soil moisture (%%)     : ");  scanf("%f",  &r.moisture);
+    printf("Temperature (C)       : ");  scanf("%f",  &r.temp);
+    printf("Humidity (%%)          : ");  scanf("%f",  &r.humidity);
+    printf("Crop health (0-100)   : ");  scanf("%d",  &r.health);
+    printf("GPS latitude          : ");  scanf("%lf", &r.lat);
+    printf("GPS longitude         : ");  scanf("%lf", &r.lon);
+
+    fprintf(fp, "%d %.2f %.2f %.2f %d %.6f %.6f\n",
+            r.id, r.moisture, r.temp, r.humidity, r.health, r.lat, r.lon);
+
+    fclose(fp);
+    printf("Record saved.\n");
+}
+
+/* Read one record from the file; returns 1 on success */
+int readRecord(FILE *fp, Reading *r)
+{
+    return fscanf(fp, "%d %f %f %f %d %lf %lf",
+                  &r->id, &r->moisture, &r->temp, &r->humidity,
+                  &r->health, &r->lat, &r->lon) == 7;
+}
+
+/* Display all stored readings */
+void displayAll(void)
+{
+    Reading r;
+    int count = 0;
+    FILE *fp = fopen(DATA_FILE, "r");
+
+    if (fp == NULL) {
+        printf("No data file found. Add some readings first.\n");
+        return;
+    }
+
+    printf("\n%-4s %-9s %-7s %-9s %-7s %-11s %-11s\n",
+           "ID", "Moisture", "Temp", "Humidity", "Health", "Latitude", "Longitude");
+    printf("--------------------------------------------------------------------\n");
+
+    while (readRecord(fp, &r)) {
+        printf("%-4d %-9.2f %-7.2f %-9.2f %-7d %-11.6f %-11.6f\n",
+               r.id, r.moisture, r.temp, r.humidity, r.health, r.lat, r.lon);
+        count++;
+    }
+    fclose(fp);
+
+    if (count == 0)
+        printf("(file is empty)\n");
+}
+
+/* Print the areas needing irrigation */
+void showIrrigationAreas(void)
+{
+    Reading r;
+    int found = 0;
+    FILE *fp = fopen(DATA_FILE, "r");
+
+    if (fp == NULL) {
+        printf("No data file found. Add some readings first.\n");
+        return;
+    }
+
+    printf("\nAreas requiring irrigation:\n");
+    while (readRecord(fp, &r)) {
+        if (needsIrrigation(r)) {
+            printf("  ID %d at (%.6f, %.6f) - moisture %.2f%%, temp %.2f C\n",
+                   r.id, r.lat, r.lon, r.moisture, r.temp);
+            found++;
+        }
+    }
+    fclose(fp);
+
+    if (!found)
+        printf("  None. All areas have adequate moisture.\n");
+}
+
+/* Write the summary to any stream (screen or report file) */
+void writeReport(FILE *out)
+{
+    Reading r;
+    int total = 0, irrigate = 0, poorHealth = 0;
+    float sumM = 0, sumT = 0, sumH = 0;
+    FILE *fp = fopen(DATA_FILE, "r");
+
+    if (fp == NULL) {
+        fprintf(out, "No data available.\n");
+        return;
+    }
+
+    /* First pass: totals and averages */
+    while (readRecord(fp, &r)) {
+        total++;
+        sumM += r.moisture;
+        sumT += r.temp;
+        sumH += r.humidity;
+        if (needsIrrigation(r)) irrigate++;
+        if (r.health < HEALTH_POOR) poorHealth++;
+    }
+
+    if (total == 0) {
+        fprintf(out, "No data available.\n");
+        fclose(fp);
+        return;
+    }
+
+    fprintf(out, "\n========== FIELD MONITORING REPORT ==========\n");
+    fprintf(out, "Total readings        : %d\n", total);
+    fprintf(out, "Average soil moisture : %.2f %%\n", sumM / total);
+    fprintf(out, "Average temperature   : %.2f C\n", sumT / total);
+    fprintf(out, "Average humidity      : %.2f %%\n", sumH / total);
+    fprintf(out, "Areas needing water   : %d\n", irrigate);
+    fprintf(out, "Areas with poor crops : %d\n", poorHealth);
+
+    /* Second pass: list of locations that need attention */
+    rewind(fp);
+    fprintf(out, "\nLocations needing irrigation:\n");
+    while (readRecord(fp, &r))
+        if (needsIrrigation(r))
+            fprintf(out, "  ID %d  (%.6f, %.6f)  moisture %.2f%%\n",
+                    r.id, r.lat, r.lon, r.moisture);
+
+    rewind(fp);
+    fprintf(out, "\nLocations with poor crop health:\n");
+    while (readRecord(fp, &r))
+        if (r.health < HEALTH_POOR)
+            fprintf(out, "  ID %d  (%.6f, %.6f)  health score %d\n",
+                    r.id, r.lat, r.lon, r.health);
+
+    fprintf(out, "=============================================\n");
+    fclose(fp);
+}
+
+void generateReport(void)
+{
+    FILE *rp;
+
+    writeReport(stdout);
+
+    rp = fopen(REPORT_FILE, "w");
+    if (rp == NULL) {
+        printf("Error: cannot create %s\n", REPORT_FILE);
+        return;
+    }
+    writeReport(rp);
+    fclose(rp);
+    printf("Report also saved to %s\n", REPORT_FILE);
+}
+
+int main(void)
+{
+    int choice;
+
+    do {
+        printf("\n--- Agricultural Robot Field Monitor ---\n");
+        printf("1. Add new reading\n");
+        printf("2. Display all readings\n");
+        printf("3. Identify areas requiring irrigation\n");
+        printf("4. Generate field-monitoring report\n");
+        printf("5. Exit\n");
+        printf("Enter choice: ");
+
+        if (scanf("%d", &choice) != 1) {
+            printf("Invalid input.\n");
+            return 1;
+        }
+
+        switch (choice) {
+            case 1: addReading();            break;
+            case 2: displayAll();            break;
+            case 3: showIrrigationAreas();   break;
+            case 4: generateReport();        break;
+            case 5: printf("Goodbye!\n");    break;
+            default: printf("Invalid choice.\n");
+        }
+    } while (choice != 5);
+
+    return 0;
+}
